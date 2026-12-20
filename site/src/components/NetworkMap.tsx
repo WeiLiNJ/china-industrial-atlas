@@ -7,10 +7,9 @@ import { PALETTE } from '../lib/compute';
 const MAP_NAME = 'china-cities';
 const SEA_NAME = 'south-sea';
 
-const BLUE_ZERO = '#eef1f5';
-const BLUE_BINS = ['#d3e2f2', '#a8c8e6', '#77a4d3', '#4a7fb8', '#27598f'];
-const TEAL_BINS = ['#cfeade', '#a3d7c1', '#6fbba0', '#3f9378', '#1e6a55'];
-const C_NO_DATA = '#e7e2d8';
+// Same sequential terracotta ramp and neutral no-data colour as 图 1 (MapView).
+const RAMP = PALETTE.seq;
+const C_NO_DATA = PALETTE.noData;
 
 type Props = {
   mapGeo: MapBundle | null;
@@ -65,7 +64,7 @@ function buildLayer(
       const v = quantileSorted(sorted, q);
       if (!ts.length || v > ts[ts.length - 1]) ts.push(v);
     });
-    const colors = pickColors(TEAL_BINS, ts.length + 1);
+    const colors = pickColors(RAMP, ts.length + 1);
     const fill = vals.map((v) => {
       let k = 0;
       while (k < ts.length && v > ts[k]) k++;
@@ -98,21 +97,21 @@ function buildLayer(
     const r = Math.round(t);
     if (!uniq.length || r > uniq[uniq.length - 1]) uniq.push(r);
   }
-  const colors = pickColors(BLUE_BINS, uniq.length + 1);
+  const colors = pickColors(RAMP, uniq.length + 1);
   const fill = counts.map((v) => {
-    if (!v) return BLUE_ZERO;
+    if (!v) return C_NO_DATA;
     let k = 0;
     while (k < uniq.length && v > uniq[k]) k++;
     return colors[Math.min(k, colors.length - 1)];
   });
-  const legend: { color: string; label: string }[] = [{ color: BLUE_ZERO, label: '0' }];
+  const legend: { color: string; label: string }[] = [];
   let lo = 1;
   uniq.forEach((hi, k) => {
     legend.push({ color: colors[k], label: lo === hi ? `${lo}` : `${lo}–${hi}` });
     lo = hi + 1;
   });
   legend.push({ color: colors[colors.length - 1], label: `${lo}+` });
-  legend.push({ color: C_NO_DATA, label: '无数据' });
+  legend.push({ color: C_NO_DATA, label: '0 / 无数据' });
   return {
     fill,
     legend,
@@ -213,7 +212,7 @@ export default function NetworkMap({
         silent: true,
         zlevel: 1,
         polyline: true,
-        lineStyle: { color: '#5f5648', width: 1.0, opacity: 0.72 },
+        lineStyle: { color: '#5f5648', width: 1.05, opacity: 0.78 },
         data: mapGeo.provinces.rings.map((ring) => ({ coords: ring })),
       });
     }
@@ -263,7 +262,7 @@ export default function NetworkMap({
           layoutSize: inset.size,
           itemStyle: { areaColor: '#ebe5d8', borderColor: '#fbf8f1', borderWidth: 0.4 },
           regions: [
-            { name: '南海诸岛', itemStyle: { areaColor: '#3a332b', borderColor: '#3a332b', borderWidth: 1.1 } },
+            { name: '南海诸岛', itemStyle: { areaColor: '#3a332b', borderColor: '#3a332b', borderWidth: 1.2 } },
             { name: '三沙市', itemStyle: { areaColor: '#6f665a', borderColor: '#6f665a', borderWidth: 0.5 } },
           ],
           emphasis: { disabled: true },
