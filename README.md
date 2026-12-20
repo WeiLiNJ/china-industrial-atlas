@@ -2,6 +2,10 @@
 
 一个展示中国产业地理特征的交互式静态网站：以 **336 个地级城市单元 × 414 个四位数行业** 的工业产值数据为基础，呈现城市工业份额的空间格局、产业空间转移与产业集聚。
 
+**在线访问：https://weilinj.github.io/china-industrial-atlas/**
+
+> 推送到 `master` 分支后，GitHub Actions 会自动把 `site/dist` 部署到 GitHub Pages（工作流见 `.github/workflows/deploy-pages.yml`）。
+
 ## 功能一览
 
 **01 空间格局（地图）**
