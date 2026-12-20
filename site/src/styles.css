@@ -2064,3 +2064,395 @@ section[id] {
     padding-right: 14px;
   }
 }
+
+/* ==========================================================================
+   Section 05 — city dominant industries & relatedness network
+   ========================================================================== */
+.net-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  gap: 20px;
+  align-items: start;
+}
+
+.net-col-left,
+.net-col-right {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.netmap-panel {
+  padding-bottom: 16px;
+}
+
+.netmap-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  margin: 2px 0 10px;
+  flex-wrap: wrap;
+}
+
+.netmap-tools input[type='search'] {
+  border: 1px solid var(--rule);
+  background: var(--card);
+  padding: 5px 9px;
+  font-size: 12.5px;
+  border-radius: 2px;
+  width: 200px;
+  color: var(--ink);
+}
+
+.netmap-tools input[type='search']:focus {
+  outline: none;
+  border-color: var(--ink);
+}
+
+.netmap-stage {
+  position: relative;
+  height: 520px;
+  background: linear-gradient(180deg, #fcf9f3 0%, #f7f2e8 100%);
+  border: 1px solid var(--rule-soft);
+}
+
+.rca-panel {
+  padding-bottom: 14px;
+}
+
+.rca-sub {
+  font-family: var(--font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 6px;
+  letter-spacing: 0;
+}
+
+.view-toggle.single button {
+  padding: 5px 10px;
+  font-size: 11px;
+  border-right: none;
+}
+
+.rca-tiles {
+  margin: 12px 0 2px;
+}
+
+.rca-tiles .st-value {
+  font-size: 25px;
+}
+
+.rca-table-wrap {
+  max-height: 320px;
+  margin-top: 10px;
+}
+
+.data-table.compact td,
+.data-table.compact th {
+  padding: 4px 8px;
+}
+
+.data-table td.rca-name {
+  text-align: left;
+  white-space: normal;
+}
+
+.net-panel {
+  padding-bottom: 12px;
+}
+
+.net-city-tag {
+  font-family: var(--font-num);
+  font-size: 13px;
+  color: var(--ink-soft);
+  padding-top: 4px;
+  white-space: nowrap;
+}
+
+.net-city-tag span {
+  font-family: var(--font-sans);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.net-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 16px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--rule-soft);
+  border-bottom: 1px solid var(--rule-soft);
+  margin: 4px 0 10px;
+  font-size: 12px;
+}
+
+.net-ctl {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.net-ctl input[type='range'] {
+  width: 120px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.net-ctl-lbl {
+  color: var(--ink-soft);
+}
+
+.net-ctl b {
+  font-family: var(--font-num);
+  font-size: 12.5px;
+  min-width: 32px;
+  color: var(--ink);
+}
+
+.chk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-soft);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chk input {
+  accent-color: var(--accent);
+}
+
+.chk.off {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.net-canvas-wrap {
+  position: relative;
+  height: 560px;
+  border: 1px solid var(--rule-soft);
+  background: #fcf9f3;
+  overflow: hidden;
+}
+
+.net-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+}
+
+.net-canvas.pointing {
+  cursor: pointer;
+}
+
+.net-canvas.grabbing {
+  cursor: grabbing;
+}
+
+.net-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--muted);
+  background: rgba(251, 248, 241, 0.78);
+}
+
+.net-tip {
+  position: absolute;
+  z-index: 5;
+  display: none;
+  pointer-events: none;
+  background: var(--card);
+  border: 1px solid var(--rule);
+  box-shadow: 0 8px 26px rgba(45, 35, 18, 0.18);
+  border-radius: 2px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+  transform: translate(-50%, calc(-100% - 12px));
+  white-space: nowrap;
+  max-width: 300px;
+}
+
+.net-tip.show {
+  display: block;
+}
+
+.net-tip b {
+  font-family: var(--font-serif);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.net-tip .k {
+  color: var(--muted);
+}
+
+.net-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 10px 2px 2px;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+}
+
+.net-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.net-legend .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #c3cad5;
+  display: inline-block;
+}
+
+.net-legend .dot.dom {
+  background: #b5432c;
+}
+
+.net-legend .dot.new {
+  background: transparent;
+  border: 1.5px solid #166fa3;
+}
+
+.net-legend .sep {
+  width: 1px;
+  height: 12px;
+  background: var(--rule);
+}
+
+.net-stats {
+  color: var(--muted);
+}
+
+.net-warn {
+  margin-top: 8px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  background: rgba(181, 67, 44, 0.07);
+  border-left: 2px solid var(--accent);
+  color: var(--ink-soft);
+}
+
+.loading-panel,
+.error-panel {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 46px 20px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.error-panel {
+  color: var(--accent-deep);
+}
+
+.method-details {
+  margin-top: 20px;
+  padding: 0;
+}
+
+.method-details summary {
+  cursor: pointer;
+  padding: 14px 20px;
+  font-family: var(--font-serif);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.method-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.method-details summary::after {
+  content: '＋';
+  font-family: var(--font-sans);
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.method-details[open] summary::after {
+  content: '－';
+}
+
+.method-body {
+  padding: 0 20px 18px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 28px;
+  font-size: 12.5px;
+  line-height: 1.8;
+  color: var(--ink-soft);
+}
+
+.method-body h4 {
+  font-family: var(--font-serif);
+  font-size: 14px;
+  margin: 10px 0 4px;
+}
+
+.method-body p {
+  margin: 4px 0;
+}
+
+.method-body ul {
+  margin: 4px 0;
+  padding-left: 18px;
+}
+
+.method-body .eq {
+  font-family: Georgia, var(--font-serif);
+  background: var(--paper);
+  padding: 4px 8px;
+  border-left: 2px solid var(--rule);
+}
+
+.method-body code {
+  font-family: Consolas, 'SFMono-Regular', Menlo, monospace;
+  font-size: 11.5px;
+  background: var(--paper-deep);
+  padding: 1px 4px;
+}
+
+@media (max-width: 1080px) {
+  .net-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 640px) {
+  .netmap-stage {
+    height: 400px;
+  }
+  .net-canvas-wrap {
+    height: 460px;
+  }
+  .method-body {
+    grid-template-columns: 1fr;
+  }
+}

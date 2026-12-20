@@ -31,6 +31,13 @@
 - 城市档案：当前指标、全国排名、主导行业；份额演变（或 LQ 演变）折线图；主导四位数行业构成（占本市总产值比重）。
 - 多城市对比：最多 4 个城市，叠加展示份额或区位商历年走势（城市颜色固定槽位，不随增删重排）。
 
+**05 城市产业网络（整合自「中国城市主导产业 · 产业关联网络」）**
+- 左侧「城市主导产业分布」地图：可切换按 **主导产业数（RCA ≥ 1 的四位码产业个数）** 或 **城市经济复杂度 f_zc（×1000）** 五分位着色；支持城市搜索、缩放平移、点击选城。
+- 右侧「产业关联网络」：以 416 个四位码制造业为节点、产业共现关联度 φ 为连线；可选 φ 门槛（0.05–0.60，默认 0.30）、连线是否随年份、节点面积是否按产业技术复杂度、高亮 t→t+4 新进入产业、显示全部标签；支持节点悬停高亮邻居、拖动、缩放平移。
+- 城市主导产业卡：主导产业数、占比、经济复杂度、t→t+4 新进入产业数，可展开 RCA 排行 Top 20。
+- **年份与城市和上方主图 / 城市档案完全联动**：更改年份滑块或在任一地图点击城市，都会同步更新本节内容。
+- 附「方法与口径」折叠面板（RCA、φ、新进入、复杂度、φ 门槛取值、布局与数据边界说明）。
+
 **数据说明**：口径、指标定义、数据处理细节与地图声明见网站页尾。
 
 ## 运行网站
@@ -61,7 +68,10 @@ npm run build    # 类型检查并重新构建到 site/dist
 python scripts/fetch_geo.py
 # 2) 从 raw_data.dta / ind_name.dta 生成 site/public/data/* 二进制数据与地图
 python scripts/prepare_data.py
-# 3) 重新构建网站
+# 3) 从原「城市主导产业·产业关联网络」站点数据生成 05 节网络二进制资源（约 1 分钟，含 15 个年份布局预计算）
+python scripts/prepare_network_data.py
+#    可用环境变量 NETWORK_DATA_JS 指定 data.js 路径（默认 D:/industrial_development_in_cities/publish/data/data.js）
+# 4) 重新构建网站
 cd site && npm run build
 ```
 
@@ -76,6 +86,7 @@ ind_name.dta                 四位数 / 二位数行业代码与中文名称
 scripts/
   fetch_geo.py               下载 DataV 边界并缓存
   prepare_data.py            数据清洗、份额计算、地图重建、前端数据生成
+  prepare_network_data.py    转换原城市产业网络站点数据为二进制资源（05 节）
   shot.mjs                   开发辅助：无头 Chrome 截图 / 控制台检查
   cache/                     GeoJSON 缓存
 site/                        Vite + React + TypeScript + ECharts 前端工程
@@ -91,6 +102,13 @@ site/                        Vite + React + TypeScript + ECharts 前端工程
     map/china-cities.bin     正图地级市边界（Albers 投影，增量 varint 编码）
     map/south-sea.bin        南海诸岛附图（含九段线）
     map/provinces.bin        省级界线
+    network/meta.json        05 节：416 个四位码产业、336 城、主导产业数、最强产业代码、φ 元数据
+    network/pairs.bin        产业对列表（NPR1，增量 varint，84,318 对）
+    network/mask.bin         主导产业位图（15×336×416 bits）
+    network/rca/<year>.bin   各年量化 RCA（336×416 字节，按年加载）
+    network/phi/<year>.bin   各年关联度矩阵（84,318 对 × uint16，按需加载）
+    network/layout/<year>.bin 预计算 SMACOF 布局（416×2 Float32）
+    network/cx_city.bin / cx_prod.bin  城市经济复杂度 / 产业技术复杂度（Float32）
   dist/                      构建产物（可直接部署）
 ```
 
@@ -106,6 +124,7 @@ site/                        Vite + React + TypeScript + ECharts 前端工程
   - `CTG1`（城市主导行业）：按城市存 `数量 byte + (行业代码 varint, 份额量化 varint)`。
   - 地图环：首点存绝对量化坐标（`int32 × q`，q=100 m），其余点存相邻点差值的 zigzag varint；`maps.meta.json` 记录要素顺序、多边形/环结构与名称。
 - **数据目录体积**：约 2.5 MB（此前 13.2 MB，其中 414 个四位数行业 JSON 9.6 MB → 二进制 1.7 MB）。
+- **05 城市产业网络（额外约 5 MB，按需延迟加载）**：仅当页面滚动到 05 节附近（`IntersectionObserver`，提前 600px）时才加载 `network/meta.json`、`mask.bin`、`cx_city.bin`、`cx_prod.bin`、`pairs.bin`、默认结构年 φ 与布局矩阵以及当年 RCA；首屏完全不请求这些文件。年份切换时按年加载对应 `rca/<year>.bin`（并在空闲时预热其余年份），勾选「连线随年份」时再加载对应 `phi/<year>.bin` 与 `layout/<year>.bin`。各年份网络布局已在构建时用 numpy SMACOF（d ∝ 1/φ，4 个随机起点 × 200 次迭代，取应力最小者）预计算，浏览器端无需现场迭代。
 
 ## 数据处理要点
 
@@ -130,3 +149,5 @@ site/                        Vite + React + TypeScript + ECharts 前端工程
 ## 地图来源与声明
 
 地图边界来自阿里云 DataV GeoAtlas（`geo.datav.aliyun.com/areas_v3/bound/`），已转换为 WGS84 基准并采用 Albers 等面积圆锥投影；正图叠加省级界线，右下角附图展示南海诸岛及九段线。地图仅供可视化参考，不作为权威行政区划依据。
+
+05 节城市产业网络数据来自原独立站点「中国城市主导产业 · 产业关联网络」（`D:/industrial_development_in_cities/publish/data/data.js`）：RCA 来自 `rca_1998.xlsx … rca_2012.xlsx`（336 城 × 416 个四位码 × 15 年），复杂度来自 `A_science_city_complexity.xlsx` 与 `A_science_product_complexity.xlsx`。

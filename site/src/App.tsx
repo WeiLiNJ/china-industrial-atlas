@@ -7,6 +7,7 @@ import ZoneTrend from './components/ZoneTrend';
 import ProvinceShift from './components/ProvinceShift';
 import Agglomeration from './components/Agglomeration';
 import CitySection, { type CompareItem } from './components/CitySection';
+import NetworkSection from './components/NetworkSection';
 import { loadCityTopYear, loadInd2, loadInd2Hhi, loadInd4, loadMap, loadMeta, loadTotal } from './lib/data';
 import type { CityTopYear, Grid, Level, MapBundle, Meta, Metric } from './lib/types';
 import {
@@ -375,6 +376,7 @@ export default function App() {
             <a href="#transfer-section">02 转移趋势</a>
             <a href="#agglom-section">03 产业集聚</a>
             <a href="#city-section">04 城市观察</a>
+            <a href="#network-section">05 产业网络</a>
             <a href="#data-notes">数据说明</a>
           </nav>
         </div>
@@ -592,6 +594,16 @@ export default function App() {
           />
         </section>
 
+        {/* ---------------- 05 NETWORK ---------------- */}
+        <NetworkSection
+          mapGeo={mapGeo}
+          atlasMeta={meta}
+          years={meta.years}
+          yearIdx={yearIdx}
+          selectedCity={selectedCity}
+          onSelectCity={setSelectedCity}
+        />
+
         {/* ---------------- DATA NOTES ---------------- */}
         <section id="data-notes" className="section notes-section">
           <SectionHead
@@ -629,6 +641,15 @@ export default function App() {
                 <li>行政区划采用数据自身口径（含巢湖市、莱芜市等历史地级单元）；地图边界基于阿里云 DataV 当前地级边界，对上述两个历史单元进行了合并重建。</li>
                 <li>地图边界原始坐标为 GCJ-02，处理时已转换为 WGS84 基准并投影为 Albers 等面积圆锥投影（中央经线 105°E，标准纬线 25°N / 47°N）；省级界线由地级市边界按省融合得到，右下角附图展示南海诸岛及九段线。</li>
                 <li>产值原始单位未在数据中注明；网站仅使用份额与相对指标。数据为当年价，未做价格平减。</li>
+              </ul>
+            </div>
+            <div className="note-card">
+              <h4>城市产业网络（05 节）</h4>
+              <ul>
+                <li>主导产业按显示性比较优势 RCA ≥ 1 识别；产业关联度 φ 以全部城市为样本，取两个产业“同时具有比较优势”的条件概率较小者（共现方法）。</li>
+                <li>城市经济复杂度 f<sub>zc</sub> 与产业技术复杂度 f<sub>zp</sub> 为 1998—2012 年逐年取值；新进入产业按 T = 4（t 年 RCA&lt;1、t+4 年 RCA≥1）识别，仅对 1998—2008 年有效。</li>
+                <li>RCA 与复杂度数据来自原独立网页「中国城市主导产业 · 产业关联网络」：<code>rca_1998.xlsx … rca_2012.xlsx</code>、<code>A_science_city_complexity.xlsx</code>、<code>A_science_product_complexity.xlsx</code>，覆盖 336 城 × 416 个四位码（含 12 个跨版本聚合码）。</li>
+                <li>关联矩阵、RCA 与复杂度已转换为二进制资源，仅在滚动到 05 节附近时按需加载；各年份网络布局（SMACOF，目标距离 d = 0.012/φ）在构建时预计算。</li>
               </ul>
             </div>
             <div className="note-card">
