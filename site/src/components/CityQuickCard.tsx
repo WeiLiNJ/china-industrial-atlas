@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { City, CityTop, Grid, Ind4, Level, Meta, Metric } from '../lib/types';
+import type { City, CityTopYear, Grid, Ind4, Level, Meta, Metric } from '../lib/types';
 import { fmtChange, fmtLq, fmtShare } from '../lib/format';
 import Sparkline from './Sparkline';
 
@@ -7,7 +7,7 @@ type Props = {
   meta: Meta;
   cityIdx: number | null;
   totalGrid: Grid | null;
-  cityTop: CityTop | null;
+  cityTopYear: CityTopYear | null;
   values: (number | null)[] | null;
   rankOf: (number | null)[] | null;
   metric: Metric;
@@ -21,7 +21,7 @@ export default function CityQuickCard({
   meta,
   cityIdx,
   totalGrid,
-  cityTop,
+  cityTopYear,
   values,
   rankOf,
   metric,
@@ -50,7 +50,7 @@ export default function CityQuickCard({
   const totalShare = totalGrid ? totalGrid[yearIdx]?.[cityIdx] ?? null : null;
   const v = values ? values[cityIdx] : null;
   const rank = rankOf ? rankOf[cityIdx] : null;
-  const top = cityTop ? cityTop[yearIdx]?.[cityIdx] ?? [] : [];
+  const top = cityTopYear ? cityTopYear[cityIdx] ?? [] : [];
   const spark = totalGrid ? totalGrid.map((row) => row[cityIdx]) : [];
 
   const metricValue =

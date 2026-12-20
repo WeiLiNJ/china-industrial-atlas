@@ -41,15 +41,15 @@ export type Selection = {
   hylb: number;
 };
 
-export type CityTop = Array<Array<Array<[number, number]>>>; // [yearIdx][cityIdx] = [[hylb, shareOfCityTotal], ...]
+export type CityTopYear = Array<Array<[number, number]>>; // [cityIdx] = [[hylb, shareOfCityTotal], ...]
 
 export type MapFeature = {
   type: 'Feature';
   properties: {
     name: string;
-    adcode: string;
-    prov: string;
     hasData: boolean;
+    adcode?: string;
+    prov?: string;
     zone?: string;
   };
   geometry: any;

@@ -390,15 +390,3 @@ export function agglomerationSeries(shareGrid: Grid): AggloRow[] {
     };
   });
 }
-
-export function hhiOfRow(row: (number | null)[] | undefined): number | null {
-  if (!row) return null;
-  let h = 0;
-  let any = false;
-  for (const v of row) {
-    if (v === null || !Number.isFinite(v)) continue;
-    any = true;
-    if (v > 0) h += v * v;
-  }
-  return any ? Math.round(h) : null;
-}

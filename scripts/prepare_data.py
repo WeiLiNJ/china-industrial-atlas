@@ -3,18 +3,22 @@
 Build all website data assets from raw_data.dta + ind_name.dta + cached GeoJSON.
 
 Outputs (under site/public/data):
-  meta.json          years, cities, industries, zones, notes
-  total.json         city total industrial output share of national total (%)
-  ind2.json          2-digit industry shares (%)
-  ind4/<hylb>.json   4-digit industry shares (%)
-  city_top.json      top-6 4-digit industries by share of each city's own total (%)
-  map/china-cities.json  prefecture-level GeoJSON (historical 1998-2012 units),
-                        WGS84 datum + Albers equal-area projection (metres)
-  map/south-sea.json     South China Sea inset (coastal provinces + islands + nine-dash line)
-  map/provinces.json     dissolved province boundary rings for the main map
+  meta.json              years, cities, industries, zones, notes
+  total.bin              city total industrial output share of national total (%)   [SGR1]
+  ind2/<code>.bin        2-digit industry share grids (lazy loaded)                  [SGR1]
+  ind2_hhi.json          HHI by 2-digit industry and year (for the ranking chart)
+  ind4/<hylb>.bin        4-digit industry share grids (lazy loaded)                  [SGR1]
+  city_top/<year>.bin    top-6 4-digit industries per city-year (lazy loaded)        [CTG1]
+  map/china-cities.bin   prefecture-level main map, WGS84 + Albers, delta-varint rings
+  map/south-sea.bin      South China Sea inset (coastal provinces + islands + nine-dash line)
+  map/provinces.bin      dissolved province boundary rings
+  map/maps.meta.json     quantisation step (q) + feature/polygon structure metadata
 """
 import json
+import math
 import os
+import shutil
+import struct
 import warnings
 from collections import defaultdict
 
@@ -23,7 +27,7 @@ import numpy as np
 import pandas as pd
 import shapely
 from pyproj import Transformer
-from shapely.geometry import mapping, shape
+from shapely.geometry import shape
 from shapely.ops import unary_union
 
 warnings.filterwarnings("ignore")
@@ -34,10 +38,87 @@ INDNAME = os.path.join(ROOT, "ind_name.dta")
 GEO = os.path.join(ROOT, "scripts", "cache", "geo")
 GEODIST = os.path.join(ROOT, "scripts", "cache", "geo_dist")
 OUT = os.path.join(ROOT, "site", "public", "data")
-os.makedirs(os.path.join(OUT, "map"), exist_ok=True)
-os.makedirs(os.path.join(OUT, "ind4"), exist_ok=True)
+if os.path.isdir(OUT):
+    for sub in ("map", "ind2", "ind4", "city_top"):
+        shutil.rmtree(os.path.join(OUT, sub), ignore_errors=True)
+    for legacy in ("total.json", "ind2.json", "city_top.json"):
+        legacy_path = os.path.join(OUT, legacy)
+        if os.path.exists(legacy_path):
+            os.remove(legacy_path)
+for sub in ("map", "ind2", "ind4", "city_top"):
+    os.makedirs(os.path.join(OUT, sub), exist_ok=True)
 
 DECODE_COLS = ["dq_name", "prov", "zone", "hyly_name", "ind_name"]
+
+
+# --------------------------------------------------------------------------
+# 0. Compact binary encoders
+# --------------------------------------------------------------------------
+def write_varint(out: bytearray, v: int) -> None:
+    while True:
+        b = v & 0x7F
+        v >>= 7
+        if v:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            break
+
+
+def zigzag(v: int) -> int:
+    return (v << 1) ^ (v >> 31)
+
+
+def _quant_share(v: float) -> int:
+    """Share in percent (0..100) -> uint16 with sqrt scaling (high precision for small values)."""
+    q = int(round(math.sqrt(min(max(float(v), 0.0), 100.0) / 100.0) * 65535))
+    return max(1, min(65535, q))
+
+
+def encode_share_grid(grid) -> bytes:
+    """SGR1: [magic][ny varint][nc varint] then per year: count, (delta-index, value) varints."""
+    out = bytearray(b"SGR1")
+    write_varint(out, len(grid))
+    write_varint(out, len(grid[0]))
+    for row in grid:
+        nz = [(i, v) for i, v in enumerate(row) if v is not None and v > 0]
+        write_varint(out, len(nz))
+        prev = 0
+        for k, (i, v) in enumerate(nz):
+            write_varint(out, i if k == 0 else i - prev)
+            prev = i
+            write_varint(out, _quant_share(v))
+    return bytes(out)
+
+
+def encode_city_top_year(cities) -> bytes:
+    """CTG1: [magic][nc varint] then per city: count byte, (hylb varint, share quant varint)*."""
+    out = bytearray(b"CTG1")
+    write_varint(out, len(cities))
+    for entries in cities:
+        out.append(len(entries))
+        for h, v in entries:
+            write_varint(out, int(h))
+            write_varint(out, _quant_share(v))
+    return bytes(out)
+
+
+def encode_rings(rings, q: int) -> bytes:
+    """Rings (metres) quantised by q, first point int32, rest zigzag-varint deltas."""
+    out = bytearray()
+    for ring in rings:
+        write_varint(out, len(ring))
+        x0 = int(round(float(ring[0][0]) / q))
+        y0 = int(round(float(ring[0][1]) / q))
+        out += struct.pack("<ii", x0, y0)
+        px, py = x0, y0
+        for pt in ring[1:]:
+            qx = int(round(float(pt[0]) / q))
+            qy = int(round(float(pt[1]) / q))
+            write_varint(out, zigzag(qx - px))
+            write_varint(out, zigzag(qy - py))
+            px, py = qx, qy
+    return bytes(out)
 
 
 def fix_cn(s: pd.Series) -> pd.Series:
@@ -255,12 +336,6 @@ def _to_albers(arr):
     return np.column_stack([x, y])
 
 
-def _round_m(arr):
-    return np.column_stack(
-        [np.round(arr[:, 0] / ROUND_M) * ROUND_M, np.round(arr[:, 1] / ROUND_M) * ROUND_M]
-    )
-
-
 def clean_geom(g):
     if g is None or g.is_empty:
         return g
@@ -283,25 +358,6 @@ def simplify_projected(g):
     except Exception:
         gs = g
     return gs if gs is not None and not gs.is_empty else g
-
-
-def int_coords(obj):
-    if isinstance(obj, (list, tuple)):
-        if len(obj) == 2 and all(isinstance(x, (int, float, np.floating, np.integer)) for x in obj):
-            return [int(round(float(obj[0]))), int(round(float(obj[1])))]
-        return [int_coords(x) for x in obj]
-    return obj
-
-
-def ring_to_int_list(coords):
-    out = []
-    last = None
-    for x, y in coords:
-        pt = [int(round(float(x) / ROUND_M) * ROUND_M), int(round(float(y) / ROUND_M) * ROUND_M)]
-        if pt != last:
-            out.append(pt)
-            last = pt
-    return out
 
 
 def geom_from_feature(f):
@@ -481,12 +537,32 @@ for f in nat_full["features"]:
         if not g.is_empty:
             add_feature("南海诸岛", g, ad, "南海诸岛", False)
 
-# Build output GeoJSON in projected coordinates (WGS84 / Albers), simplify + round
+# Build projected geometries and binary map assets (WGS84 / Albers, quantised 100 m)
+MAP_Q = 100  # metres per quantisation step
+
+
 def main_centroid_proj(g):
     if g.geom_type == "MultiPolygon":
         g = max(g.geoms, key=lambda p: p.area)
     c = g.centroid
     return float(c.x), float(c.y)
+
+
+def polys_for_geom(g):
+    """Shapely Polygon/MultiPolygon -> [[ring_coords, ...], ...] (list of polygons)."""
+    if g is None or g.is_empty:
+        return []
+    if g.geom_type == "Polygon":
+        polys_raw = [g]
+    elif g.geom_type == "MultiPolygon":
+        polys_raw = list(g.geoms)
+    else:
+        return []
+    return [
+        [list(p.exterior.coords)] + [list(h.coords) for h in p.interiors]
+        for p in polys_raw
+        if not p.is_empty
+    ]
 
 
 city_meta = {}
@@ -495,7 +571,6 @@ geom_by_name = {}
 for ft in features:
     g_proj = project_geom(ft["geom"])
     gs = simplify_projected(g_proj)
-    gj = int_coords(mapping(shapely.transform(gs, _round_m)))
     cx, cy = main_centroid_proj(gs)
     lon, lat = _inv.transform(cx, cy)
     props = {
@@ -512,7 +587,7 @@ for ft in features:
             "lon": round(float(lon), 4),
             "lat": round(float(lat), 4),
         }
-    out_features.append({"type": "Feature", "properties": props, "geometry": gj})
+    out_features.append({"properties": props})
     geom_by_name[ft["name"]] = gs
 
 # Main map excludes the far-south units; they go into the South China Sea inset.
@@ -527,7 +602,7 @@ prov_geoms = defaultdict(list)
 for f in main_features:
     prov_geoms[f["properties"]["prov"]].append(geom_by_name[f["properties"]["name"]])
 MIN_RING_AREA = 3e6  # m^2 (~3 km^2), skip tiny islands
-prov_rings = []
+prov_rings_coords = []
 for prov, gs_list in prov_geoms.items():
     u = clean_geom(unary_union(gs_list))
     if u is None or u.is_empty:
@@ -536,36 +611,66 @@ for prov, gs_list in prov_geoms.items():
     for part in parts:
         if part.is_empty or part.area < MIN_RING_AREA:
             continue
-        ring = ring_to_int_list(part.exterior.coords)
+        ring = list(part.exterior.coords)
         if len(ring) >= 3:
-            prov_rings.append(ring)
+            prov_rings_coords.append(ring)
 
 # Ensure unique names
 names = [f["properties"]["name"] for f in out_features]
 assert len(names) == len(set(names)), "duplicate feature names"
 
-main_out = {"type": "FeatureCollection", "features": main_features}
-sea_out = {"type": "FeatureCollection", "features": sea_features}
-prov_out = {"rings": prov_rings}
+
+def encode_feature_set(feature_list):
+    rings_flat = []
+    metas = []
+    for f in feature_list:
+        props = f["properties"]
+        name = props["name"]
+        polys = polys_for_geom(geom_by_name[name])
+        metas.append(
+            {
+                "name": name,
+                "hasData": bool(props["hasData"]),
+                "t": "P" if len(polys) <= 1 else "M",
+                "polys": [len(p) for p in polys],
+            }
+        )
+        for poly in polys:
+            for ring in poly:
+                rings_flat.append(ring)
+    return encode_rings(rings_flat, MAP_Q), metas
+
 
 map_dir = os.path.join(OUT, "map")
-main_path = os.path.join(map_dir, "china-cities.json")
-sea_path = os.path.join(map_dir, "south-sea.json")
-prov_path = os.path.join(map_dir, "provinces.json")
-with open(main_path, "w", encoding="utf-8") as fh:
-    json.dump(main_out, fh, ensure_ascii=False, separators=(",", ":"))
-with open(sea_path, "w", encoding="utf-8") as fh:
-    json.dump(sea_out, fh, ensure_ascii=False, separators=(",", ":"))
-with open(prov_path, "w", encoding="utf-8") as fh:
-    json.dump(prov_out, fh, separators=(",", ":"))
+main_bin, main_meta = encode_feature_set(main_features)
+sea_bin, sea_meta = encode_feature_set(sea_features)
+prov_bin = encode_rings(prov_rings_coords, MAP_Q)
+maps_meta = {
+    "q": MAP_Q,
+    "main": {"features": main_meta},
+    "southSea": {"features": sea_meta},
+    "provinces": {},
+}
+main_path = os.path.join(map_dir, "china-cities.bin")
+sea_path = os.path.join(map_dir, "south-sea.bin")
+prov_path = os.path.join(map_dir, "provinces.bin")
+meta_path = os.path.join(map_dir, "maps.meta.json")
+with open(main_path, "wb") as fh:
+    fh.write(main_bin)
+with open(sea_path, "wb") as fh:
+    fh.write(sea_bin)
+with open(prov_path, "wb") as fh:
+    fh.write(prov_bin)
+with open(meta_path, "w", encoding="utf-8") as fh:
+    json.dump(maps_meta, fh, ensure_ascii=False, separators=(",", ":"))
 
 sea_union = unary_union([geom_by_name[f["properties"]["name"]] for f in sea_features])
 sb = sea_union.bounds
 south_sea_aspect = (sb[2] - sb[0]) / (sb[3] - sb[1])
-print(f"  map main features={len(main_features)} (data={sum(f['properties']['hasData'] for f in main_features)}), "
-      f"size={os.path.getsize(main_path)/1024:.0f} KB")
-print(f"  map south-sea features={len(sea_features)}, size={os.path.getsize(sea_path)/1024:.0f} KB, aspect={south_sea_aspect:.3f}")
-print(f"  map province rings={len(prov_rings)}, size={os.path.getsize(prov_path)/1024:.0f} KB")
+print(f"  map main features={len(main_meta)} (data={sum(f['properties']['hasData'] for f in main_features)}), "
+      f"bin={os.path.getsize(main_path)/1024:.0f} KB, meta={os.path.getsize(meta_path)/1024:.0f} KB")
+print(f"  map south-sea features={len(sea_meta)}, bin={os.path.getsize(sea_path)/1024:.0f} KB, aspect={south_sea_aspect:.3f}")
+print(f"  map province rings={len(prov_rings_coords)}, bin={os.path.getsize(prov_path)/1024:.0f} KB")
 
 # --------------------------------------------------------------------------
 # 4. meta.json
@@ -612,16 +717,31 @@ meta = {
 with open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8") as fh:
     json.dump(meta, fh, ensure_ascii=False, separators=(",", ":"))
 
-with open(os.path.join(OUT, "total.json"), "w", encoding="utf-8") as fh:
-    json.dump({"shares": total_grid}, fh, separators=(",", ":"))
-with open(os.path.join(OUT, "ind2.json"), "w", encoding="utf-8") as fh:
-    json.dump({"shares": ind2_shares}, fh, separators=(",", ":"))
-with open(os.path.join(OUT, "city_top.json"), "w", encoding="utf-8") as fh:
-    json.dump({"top": city_top}, fh, separators=(",", ":"))
+# --- total industrial output share -> total.bin ---
+with open(os.path.join(OUT, "total.bin"), "wb") as fh:
+    fh.write(encode_share_grid(total_grid))
 
+# --- 2-digit industries: per-industry binaries (lazy loaded) + HHI summary ---
+ind2_hhi = {}
+for code in ind2_codes:
+    grid = ind2_shares[str(code)]
+    with open(os.path.join(OUT, "ind2", f"{code}.bin"), "wb") as fh:
+        fh.write(encode_share_grid(grid))
+    ind2_hhi[str(code)] = [
+        int(round(sum(float(v) * float(v) for v in row))) for row in grid
+    ]
+with open(os.path.join(OUT, "ind2_hhi.json"), "w", encoding="utf-8") as fh:
+    json.dump(ind2_hhi, fh, separators=(",", ":"))
+
+# --- 4-digit industries: per-industry binaries (lazy loaded) ---
 for code in hylb_codes:
-    with open(os.path.join(OUT, "ind4", f"{code}.json"), "w", encoding="utf-8") as fh:
-        json.dump({"code": code, "shares": ind4_grids[code]}, fh, separators=(",", ":"))
+    with open(os.path.join(OUT, "ind4", f"{code}.bin"), "wb") as fh:
+        fh.write(encode_share_grid(ind4_grids[code]))
+
+# --- city top-6 4-digit industries: per-year binaries (lazy loaded) ---
+for yi, y in enumerate(years):
+    with open(os.path.join(OUT, "city_top", f"{y}.bin"), "wb") as fh:
+        fh.write(encode_city_top_year(city_top[yi]))
 
 # --------------------------------------------------------------------------
 # 5. Report
@@ -631,8 +751,10 @@ def dirsize(p):
 
 
 print("Done.")
-print(f"  total.json {os.path.getsize(os.path.join(OUT,'total.json'))/1024:.0f} KB")
-print(f"  ind2.json  {os.path.getsize(os.path.join(OUT,'ind2.json'))/1024:.0f} KB")
-print(f"  city_top   {os.path.getsize(os.path.join(OUT,'city_top.json'))/1024:.0f} KB")
-print(f"  ind4 dir   {dirsize(os.path.join(OUT,'ind4'))/1024/1024:.1f} MB ({len(hylb_codes)} files)")
-print(f"  data dir   {dirsize(OUT)/1024/1024:.1f} MB")
+print(f"  total.bin        {os.path.getsize(os.path.join(OUT,'total.bin'))/1024:.1f} KB")
+print(f"  ind2/ dir        {dirsize(os.path.join(OUT,'ind2'))/1024:.0f} KB ({len(ind2_codes)} files)")
+print(f"  ind2_hhi.json    {os.path.getsize(os.path.join(OUT,'ind2_hhi.json'))/1024:.1f} KB")
+print(f"  city_top/ dir    {dirsize(os.path.join(OUT,'city_top'))/1024:.0f} KB ({ny} files)")
+print(f"  ind4/ dir        {dirsize(os.path.join(OUT,'ind4'))/1024/1024:.2f} MB ({len(hylb_codes)} files)")
+print(f"  map/ dir         {dirsize(os.path.join(OUT,'map'))/1024:.0f} KB")
+print(f"  data dir         {dirsize(OUT)/1024/1024:.2f} MB")

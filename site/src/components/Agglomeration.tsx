@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import EChart from './EChart';
-import type { Grid, Ind2, Ind4, Level, Meta } from '../lib/types';
-import { PALETTE, agglomerationSeries, hhiOfRow } from '../lib/compute';
+import type { Grid, Ind2, Level, Meta } from '../lib/types';
+import { PALETTE, agglomerationSeries } from '../lib/compute';
 import { fmtNum, fmtShare } from '../lib/format';
 
 type Props = {
@@ -12,7 +12,7 @@ type Props = {
   level: Level;
   ind2Code: number;
   hylb: number;
-  ind2All: Record<string, Grid> | null;
+  ind2Hhi: Record<string, number[]> | null;
   onPickInd2: (code: number) => void;
   indicatorLabel: string;
 };
@@ -36,7 +36,7 @@ export default function Agglomeration({
   level,
   ind2Code,
   hylb,
-  ind2All,
+  ind2Hhi,
   onPickInd2,
   indicatorLabel,
 }: Props) {
@@ -159,17 +159,17 @@ export default function Agglomeration({
   }, [level, hylb, ind2Code, meta.inds4]);
 
   const hhiRanking = useMemo(() => {
-    if (!ind2All) return [];
+    if (!ind2Hhi) return [];
     const items = meta.inds2
       .map((d: Ind2) => ({
         code: d.code,
         name: d.name,
-        hhi: hhiOfRow(ind2All[String(d.code)]?.[yearIdx]),
+        hhi: ind2Hhi[String(d.code)]?.[yearIdx] ?? null,
       }))
       .filter((d) => d.hhi !== null) as { code: number; name: string; hhi: number }[];
     items.sort((a, b) => b.hhi - a.hhi);
     return items;
-  }, [ind2All, meta.inds2, yearIdx]);
+  }, [ind2Hhi, meta.inds2, yearIdx]);
 
   const rankOption = useMemo(() => {
     if (hhiRanking.length === 0) return {};

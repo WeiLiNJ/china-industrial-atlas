@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import EChart from './EChart';
-import type { CityTop, Grid, Ind4, Level, Meta, Metric } from '../lib/types';
+import type { CityTopYear, Grid, Ind4, Level, Meta, Metric } from '../lib/types';
 import { PALETTE } from '../lib/compute';
 import { fmtChange, fmtLq, fmtShare } from '../lib/format';
 
@@ -10,7 +10,7 @@ type Props = {
   meta: Meta;
   totalGrid: Grid | null;
   shareGrid: Grid | null;
-  cityTop: CityTop | null;
+  cityTopYear: CityTopYear | null;
   metric: Metric;
   level: Level;
   yearIdx: number;
@@ -41,7 +41,7 @@ export default function CitySection({
   meta,
   totalGrid,
   shareGrid,
-  cityTop,
+  cityTopYear,
   metric,
   level,
   yearIdx,
@@ -202,9 +202,9 @@ export default function CitySection({
   }, [totalSeries, indSeries, lqSeries, metric, level, shareLabel, years, city]);
 
   const topIndustries = useMemo(() => {
-    if (selectedCity === null || !cityTop) return [];
-    return cityTop[yearIdx]?.[selectedCity] ?? [];
-  }, [selectedCity, cityTop, yearIdx]);
+    if (selectedCity === null || !cityTopYear) return [];
+    return cityTopYear[selectedCity] ?? [];
+  }, [selectedCity, cityTopYear]);
 
   /* ---------------- Comparison ---------------- */
   const compareCities = useMemo(() => {

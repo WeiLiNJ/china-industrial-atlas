@@ -7,8 +7,8 @@ import ZoneTrend from './components/ZoneTrend';
 import ProvinceShift from './components/ProvinceShift';
 import Agglomeration from './components/Agglomeration';
 import CitySection, { type CompareItem } from './components/CitySection';
-import { loadCityTop, loadInd2, loadInd4, loadMap, loadMeta, loadTotal } from './lib/data';
-import type { CityTop, Grid, Level, MapBundle, Meta, Metric } from './lib/types';
+import { loadCityTopYear, loadInd2, loadInd2Hhi, loadInd4, loadMap, loadMeta, loadTotal } from './lib/data';
+import type { CityTopYear, Grid, Level, MapBundle, Meta, Metric } from './lib/types';
 import {
   buildChangeScale,
   buildLqScale,
@@ -40,9 +40,10 @@ export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
   const [mapGeo, setMapGeo] = useState<MapBundle | null>(null);
   const [totalGrid, setTotalGrid] = useState<Grid | null>(null);
-  const [ind2All, setInd2All] = useState<Record<string, Grid> | null>(null);
+  const [ind2Grid, setInd2Grid] = useState<{ code: number; grid: Grid } | null>(null);
+  const [ind2Hhi, setInd2Hhi] = useState<Record<string, number[]> | null>(null);
   const [ind4Grid, setInd4Grid] = useState<{ code: number; grid: Grid } | null>(null);
-  const [cityTop, setCityTop] = useState<CityTop | null>(null);
+  const [cityTopYears, setCityTopYears] = useState<Record<number, CityTopYear>>({});
   const [error, setError] = useState<string | null>(null);
 
   const [level, setLevel] = useState<Level>('total');
@@ -57,15 +58,17 @@ export default function App() {
   const [showCentroid, setShowCentroid] = useState(true);
   const [showFlows, setShowFlows] = useState(true);
 
-  /* ---------------- initial load ---------------- */
+  /* ---------------- initial load (first-screen payload only) ---------------- */
   useEffect(() => {
     let alive = true;
-    Promise.all([loadMeta(), loadTotal(), loadMap()])
-      .then(([m, t, g]) => {
+    let timer = 0;
+    Promise.all([loadMeta(), loadTotal(), loadMap(), loadInd2Hhi()])
+      .then(([m, t, g, hhi]) => {
         if (!alive) return;
         setMeta(m);
         setTotalGrid(t);
         setMapGeo(g);
+        setInd2Hhi(hhi);
         setYearIdx(m.years.length - 1);
         setBaseIdx(0);
         // validate default industry selection
@@ -86,22 +89,43 @@ export default function App() {
           if (idx >= 0) cmp.push({ cityIdx: idx, slot: cmp.length });
         });
         setCompare(cmp);
+
+        // Warm lazy caches in the background after first paint (never blocks the first screen).
+        timer = window.setTimeout(() => {
+          if (!alive) return;
+          m.years.forEach((y) => {
+            loadCityTopYear(y).catch(() => undefined);
+          });
+          const ind2Default = m.inds2.some((d) => d.code === 17) ? 17 : m.inds2[0]?.code;
+          if (ind2Default != null) loadInd2(ind2Default).catch(() => undefined);
+          const ind4Default = m.inds4.some((d) => d.code === 1711) ? 1711 : m.inds4[0]?.code;
+          if (ind4Default != null) loadInd4(ind4Default).catch(() => undefined);
+        }, 2500);
       })
       .catch((e) => setError(String(e)));
 
-    loadInd2()
-      .then((d) => alive && setInd2All(d))
-      .catch((e) => alive && setError(String(e)));
-    loadCityTop()
-      .then((d) => alive && setCityTop(d))
-      .catch(() => undefined);
-
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
   }, []);
 
-  /* ---------------- lazy load 4-digit industry ---------------- */
+  /* ---------------- lazy load 2-digit industry (binary, on demand) ---------------- */
+  useEffect(() => {
+    if (!meta || level !== 'ind2') return;
+    if (ind2Grid?.code === ind2Code) return;
+    let alive = true;
+    loadInd2(ind2Code)
+      .then((g) => {
+        if (alive) setInd2Grid({ code: ind2Code, grid: g });
+      })
+      .catch((e) => alive && setError(String(e)));
+    return () => {
+      alive = false;
+    };
+  }, [meta, level, ind2Code, ind2Grid?.code]);
+
+  /* ---------------- lazy load 4-digit industry (binary, on demand) ---------------- */
   useEffect(() => {
     if (!meta || level !== 'ind4') return;
     if (ind4Grid?.code === hylb) return;
@@ -115,6 +139,22 @@ export default function App() {
       alive = false;
     };
   }, [meta, level, hylb, ind4Grid?.code]);
+
+  /* ---------------- lazy load city top-6 industries for the selected year ---------------- */
+  useEffect(() => {
+    if (!meta) return;
+    const y = meta.years[yearIdx];
+    if (cityTopYears[y]) return;
+    let alive = true;
+    loadCityTopYear(y)
+      .then((d) => {
+        if (alive) setCityTopYears((prev) => (prev[y] ? prev : { ...prev, [y]: d }));
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [meta, yearIdx, cityTopYears]);
 
   /* ---------------- play ---------------- */
   useEffect(() => {
@@ -210,10 +250,12 @@ export default function App() {
   }, []);
 
   /* ---------------- derived data ---------------- */
+  const ind2Ready = ind2Grid && ind2Grid.code === ind2Code ? ind2Grid.grid : null;
   const ind4Ready = ind4Grid && ind4Grid.code === hylb ? ind4Grid.grid : null;
   const shareGrid: Grid | null =
-    level === 'total' ? totalGrid : level === 'ind2' ? ind2All?.[String(ind2Code)] ?? null : ind4Ready;
+    level === 'total' ? totalGrid : level === 'ind2' ? ind2Ready : ind4Ready;
   const loadingShare = shareGrid === null;
+  const cityTopYear: CityTopYear | null = meta ? cityTopYears[meta.years[yearIdx]] ?? null : null;
 
   const ind2Obj = meta?.inds2.find((d) => d.code === ind2Code) ?? null;
   const ind4Obj = meta?.inds4.find((d) => d.code === hylb) ?? null;
@@ -428,7 +470,7 @@ export default function App() {
                 meta={meta}
                 cityIdx={selectedCity}
                 totalGrid={totalGrid}
-                cityTop={cityTop}
+                cityTopYear={cityTopYear}
                 values={values}
                 rankOf={displayRankOf}
                 metric={metric}
@@ -515,7 +557,7 @@ export default function App() {
             level={level}
             ind2Code={ind2Code}
             hylb={hylb}
-            ind2All={ind2All}
+            ind2Hhi={ind2Hhi}
             onPickInd2={pickInd2FromAgg}
             indicatorLabel={indicatorLabel}
           />
@@ -533,7 +575,7 @@ export default function App() {
             meta={meta}
             totalGrid={totalGrid}
             shareGrid={shareGrid}
-            cityTop={cityTop}
+            cityTopYear={cityTopYear}
             metric={metric}
             level={level}
             yearIdx={yearIdx}
@@ -593,7 +635,8 @@ export default function App() {
               <h4>技术与地图声明</h4>
               <p>
                 前端采用 Vite + React + Apache ECharts，纯静态资源部署；数据处理脚本见
-                <code>scripts/prepare_data.py</code>。地图边界由阿里云 DataV GeoAtlas 提供（经 WGS84 转换与 Albers 投影），
+                <code>scripts/prepare_data.py</code>。份额面板与地图几何采用紧凑二进制格式（SGR1 / CTG1 / 增量 varint 环），
+                二位数 / 四位数行业面板与城市主导行业按需加载。地图边界由阿里云 DataV GeoAtlas 提供（经 WGS84 转换与 Albers 投影），
                 省级界线由地级市边界融合生成，右下角附图展示南海诸岛及九段线；地图仅供可视化参考，不作为权威行政区划依据。
               </p>
             </div>

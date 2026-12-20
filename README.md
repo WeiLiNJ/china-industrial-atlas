@@ -59,7 +59,7 @@ npm run build    # 类型检查并重新构建到 site/dist
 ```bash
 # 1) 抓取阿里云 DataV 地级边界 GeoJSON（已缓存于 scripts/cache，可跳过）
 python scripts/fetch_geo.py
-# 2) 从 raw_data.dta / ind_name.dta 生成 site/public/data/* 与地图 GeoJSON
+# 2) 从 raw_data.dta / ind_name.dta 生成 site/public/data/* 二进制数据与地图
 python scripts/prepare_data.py
 # 3) 重新构建网站
 cd site && npm run build
@@ -80,10 +80,32 @@ scripts/
   cache/                     GeoJSON 缓存
 site/                        Vite + React + TypeScript + ECharts 前端工程
   src/                       页面组件、计算与配色
-  public/data/               生成的静态数据（meta / total / ind2 / ind4 / city_top / map：
-                             china-cities.json 正图、south-sea.json 南海诸岛附图、provinces.json 省界）
+  public/data/               生成的静态二进制数据（见下方「数据加载与压缩」）
+    meta.json                城市 / 行业元数据
+    total.bin                全部工业份额面板（SGR1）
+    ind2/<code>.bin          二位数行业份额面板（28 个，按需加载）
+    ind2_hhi.json            二位数行业 HHI 汇总（行业集中度排行用）
+    ind4/<hylb>.bin          四位数行业份额面板（414 个，按需加载）
+    city_top/<year>.bin      各城市主导行业 Top6（15 个年份文件，按年加载）
+    map/maps.meta.json       地图结构元数据（量化步长、要素与环结构、名称）
+    map/china-cities.bin     正图地级市边界（Albers 投影，增量 varint 编码）
+    map/south-sea.bin        南海诸岛附图（含九段线）
+    map/provinces.bin        省级界线
   dist/                      构建产物（可直接部署）
 ```
+
+## 数据加载与压缩
+
+- **首屏阻塞数据**仅包含：`meta.json`、`total.bin`、`map/maps.meta.json` 与 3 个地图 `.bin`、`ind2_hhi.json`、当年 `city_top/<year>.bin`。总计约 **0.37 MB**（未压缩；此前 JSON 约 3.64 MB 未压缩 / 1.02 MB gzip），其中地图几何 0.25 MB（此前 2.3 MB）。
+- **按需加载**：
+  - `ind2/<code>.bin`、`ind4/<hylb>.bin`：切换二位数 / 四位数行业时才请求对应行业（每个文件约 2–15 KB）。
+  - `city_top/<year>.bin`：切换年份时加载该年文件（约 9 KB）；首屏渲染完成 2.5 秒后在后台预热其余年份与默认行业，不阻塞首屏。
+  - 二位数行业集中度排行改用预计算的 `ind2_hhi.json`（约 2 KB），首屏不再加载全部 28 个二位数行业面板。
+- **二进制格式**：
+  - `SGR1`（份额面板）：`magic | ny | nc`，随后每一年存 `非零城市数` 与若干 `(城市索引增量 varint, 数值 varint)`；数值按 `q = round(sqrt(share/100) × 65535)` 量化（对小幅值保持高精度，相对精度约 3×10⁻⁵），零值不存储。
+  - `CTG1`（城市主导行业）：按城市存 `数量 byte + (行业代码 varint, 份额量化 varint)`。
+  - 地图环：首点存绝对量化坐标（`int32 × q`，q=100 m），其余点存相邻点差值的 zigzag varint；`maps.meta.json` 记录要素顺序、多边形/环结构与名称。
+- **数据目录体积**：约 2.5 MB（此前 13.2 MB，其中 414 个四位数行业 JSON 9.6 MB → 二进制 1.7 MB）。
 
 ## 数据处理要点
 
