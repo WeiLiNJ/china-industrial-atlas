@@ -1,0 +1,11 @@
+# dependencies & build caches
+site/node_modules/
+site/*.tsbuildinfo
+scripts/shots/
+scripts/cache/
+
+# local Orca worktree
+lugworm/
+
+# files too large for git (249 MB; exceeds GitHub 100 MB limit — use git-lfs if needed)
+raw_data.dta
