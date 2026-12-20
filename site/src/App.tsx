@@ -271,16 +271,12 @@ export default function App() {
     if (level === 'ind4' && hylb === 2230) {
       arr.push('原表未提供该四位数行业中文名称，依分类代码补为「纸制品业」。');
     }
-    if (shareGrid) {
-      const hasNullYear = shareGrid.some((row) => row.every((v) => v === null));
-      if (hasNullYear) arr.push('部分年份全国产值为 0（原数据未报告），该年份记为无数据。');
+    if (metric === 'share' && values && values.every((v) => v === 0)) {
+      arr.push('当年该行业全国产值为 0，各城市份额均记为 0%（产值 0 表示实际产值为零）。');
     }
     if (metric === 'change' && baseIdx === yearIdx) arr.push('对比基期与当前年份相同，份额变化均为 0。');
-    if (level === 'ind4' && (hylb === 2530 || hylb === 3663)) {
-      arr.push('该行业 2008 年及以后全国产值未报告，后期年份无数据。');
-    }
     return arr;
-  }, [level, hylb, shareGrid, metric, baseIdx, yearIdx]);
+  }, [level, hylb, values, metric, baseIdx, yearIdx]);
 
   const zonesSeries = useMemo(() => {
     if (!shareGrid || !meta) return [];
@@ -587,7 +583,7 @@ export default function App() {
               <ul>
                 <li>原文件字符串为 GBK 编码且无编码声明，处理时已转码为 UTF-8。</li>
                 <li>四位数行业 2230 在原表中缺少中文名称（#N/A / 空值），依分类代码补为「纸制品业」。</li>
-                <li>部分四位数行业在个别年份全国产值为 0（原数据未报告，如 2008 年多个冶金与装备行业），对应年份记为无数据，不按 0 处理。</li>
+                <li>产值记录中的 0 表示当年该城市该行业产值为 0（而非缺失值）；若某行业某年全国产值合计为 0，则该年各城市份额均记为 0%。</li>
                 <li>行政区划采用数据自身口径（含巢湖市、莱芜市等历史地级单元）；地图边界基于阿里云 DataV 当前地级边界，对上述两个历史单元进行了合并重建。</li>
                 <li>地图边界原始坐标为 GCJ-02，处理时已转换为 WGS84 基准并投影为 Albers 等面积圆锥投影（中央经线 105°E，标准纬线 25°N / 47°N）；省级界线由地级市边界按省融合得到，右下角附图展示南海诸岛及九段线。</li>
                 <li>产值原始单位未在数据中注明；网站仅使用份额与相对指标。数据为当年价，未做价格平减。</li>

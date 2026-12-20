@@ -43,6 +43,13 @@ export default function RankingPanel({
 
   const metricLabel =
     metric === 'share' ? '份额水平' : metric === 'lq' ? '区位商 LQ' : '份额变化';
+  const allZero = !!values && values.length > 0 && values.every((v) => v === 0);
+  const zeroMessage =
+    metric === 'change'
+      ? '所选两期之间各城市份额均无变化'
+      : metric === 'lq'
+      ? `${year} 年各城市区位商均为 0`
+      : `${year} 年该行业各城市份额均为 0%`;
   const sub =
     metric === 'change'
       ? `${baseYear} → ${year} · 变动幅度前 12`
@@ -60,6 +67,8 @@ export default function RankingPanel({
 
       {!values ? (
         <div className="loading-inline">载入中…</div>
+      ) : allZero ? (
+        <div className="loading-inline">{zeroMessage}</div>
       ) : rows.length === 0 ? (
         <div className="loading-inline">该年份无数据</div>
       ) : (

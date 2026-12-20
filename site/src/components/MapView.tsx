@@ -460,9 +460,7 @@ export default function MapView({
         ) : null}
         {!loading && !mapGeo ? <div className="map-loading">正在载入地图…</div> : null}
         {!loading && mapGeo && values && allNull ? (
-          <div className="map-empty-note">
-            {year} 年该行业全国产值为 0（原数据未报告），本年份额无数据
-          </div>
+          <div className="map-empty-note">{year} 年该行业份额无数据</div>
         ) : null}
 
         {mapGeo && values ? (

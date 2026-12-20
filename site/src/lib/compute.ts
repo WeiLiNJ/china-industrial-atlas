@@ -368,9 +368,14 @@ export type AggloRow = { yearIdx: number; cr4: number | null; cr8: number | null
 
 export function agglomerationSeries(shareGrid: Grid): AggloRow[] {
   return shareGrid.map((row, yi) => {
+    let present = 0;
     const vals: number[] = [];
-    for (const v of row ?? []) if (v !== null && Number.isFinite(v) && v > 0) vals.push(v);
-    if (vals.length === 0) return { yearIdx: yi, cr4: null, cr8: null, hhi: null };
+    for (const v of row ?? []) {
+      if (v === null || !Number.isFinite(v)) continue;
+      present++;
+      if (v > 0) vals.push(v);
+    }
+    if (present === 0) return { yearIdx: yi, cr4: null, cr8: null, hhi: null };
     vals.sort((a, b) => b - a);
     const sum = (arr: number[]) => arr.reduce((s, x) => s + x, 0);
     const cr4 = sum(vals.slice(0, 4));
@@ -391,9 +396,9 @@ export function hhiOfRow(row: (number | null)[] | undefined): number | null {
   let h = 0;
   let any = false;
   for (const v of row) {
-    if (v === null || !Number.isFinite(v) || v <= 0) continue;
+    if (v === null || !Number.isFinite(v)) continue;
     any = true;
-    h += v * v;
+    if (v > 0) h += v * v;
   }
   return any ? Math.round(h) : null;
 }

@@ -118,7 +118,7 @@ print("Computing shares ...")
 # total industrial output per city-year
 tot = df.groupby(["year", "city"], as_index=False)["value"].sum()
 nat_total = tot.groupby("year")["value"].transform("sum")
-tot["share"] = np.where(nat_total > 0, tot["value"] / nat_total * 100.0, np.nan)
+tot["share"] = np.where(nat_total > 0, tot["value"] / nat_total * 100.0, 0.0)
 total_grid = to_grid(tot)
 # sanity: sums to 100
 for i, y in enumerate(years):
@@ -129,7 +129,7 @@ for i, y in enumerate(years):
 i2_nat = df.groupby(["year", "ind"], as_index=False)["value"].sum().rename(columns={"value": "_nat"})
 i2 = df.groupby(["year", "city", "ind"], as_index=False)["value"].sum()
 i2 = i2.merge(i2_nat, on=["year", "ind"], how="left")
-i2["share"] = np.where(i2["_nat"] > 0, i2["value"] / i2["_nat"] * 100.0, np.nan)
+i2["share"] = np.where(i2["_nat"] > 0, i2["value"] / i2["_nat"] * 100.0, 0.0)
 ind2_shares = {}
 for code in ind2_codes:
     sub = i2[i2["ind"] == code].copy()
@@ -147,13 +147,26 @@ for code in ind2_codes:
 i4_nat = df.groupby(["year", "hylb"], as_index=False)["value"].sum().rename(columns={"value": "_nat"})
 i4 = df.groupby(["year", "city", "hylb"], as_index=False)["value"].sum()
 i4 = i4.merge(i4_nat, on=["year", "hylb"], how="left")
-i4["share"] = np.where(i4["_nat"] > 0, i4["value"] / i4["_nat"] * 100.0, np.nan)
+# 0 in the raw data is a real zero output, not a missing value. When the national
+# total of an industry-year is 0 (all cities produced 0), every city's share is 0%.
+i4["share"] = np.where(i4["_nat"] > 0, i4["value"] / i4["_nat"] * 100.0, 0.0)
 ind4_grids = {}
 for code in hylb_codes:
     sub = i4[i4["hylb"] == code].copy()
     arr = np.full((ny, nc), np.nan)
     arr[sub["year"].map(year_idx).to_numpy(), sub["city"].map(city_idx).to_numpy()] = sub["share"].to_numpy()
     ind4_grids[code] = [[None if not np.isfinite(v) else round(float(v), 4) for v in row] for row in arr]
+
+# sanity: every cell is present (0 = real zero output); industry-year shares sum to 100 when national total > 0
+for code in hylb_codes:
+    nat_by_year = i4_nat[i4_nat["hylb"] == code].set_index("year")["_nat"].to_dict()
+    for i, y in enumerate(years):
+        row = ind4_grids[code][i]
+        assert all(v is not None for v in row), (code, y)
+        if nat_by_year.get(y, 0) > 0:
+            assert abs(sum(row) - 100) < 0.05, (code, y, sum(row))
+        else:
+            assert all(v == 0 for v in row), (code, y)
 
 # city top-6 4-digit industries by share of city's own total
 print("Computing city top industries ...")
@@ -593,7 +606,7 @@ meta = {
         "industry2Count": len(ind2_codes),
         "industry4Count": len(hylb_codes),
         "nameFix": {"2230": "原表行业名称为 #N/A / 空值，按分类代码补为「纸制品业」"},
-        "missingYearsNote": "部分四位数行业个别年份全国产值为 0（原数据未报告），该年份份额记为无数据。",
+        "zeroValueNote": "产值 0 表示当年该城市该行业产值为 0；若某行业某年全国产值合计为 0，则各城市份额均记为 0%。",
     },
 }
 with open(os.path.join(OUT, "meta.json"), "w", encoding="utf-8") as fh:
