@@ -8,15 +8,21 @@ Outputs (under site/public/data):
   ind2.json          2-digit industry shares (%)
   ind4/<hylb>.json   4-digit industry shares (%)
   city_top.json      top-6 4-digit industries by share of each city's own total (%)
-  map/china-cities.json  prefecture-level GeoJSON (historical 1998-2012 units)
+  map/china-cities.json  prefecture-level GeoJSON (historical 1998-2012 units),
+                        WGS84 datum + Albers equal-area projection (metres)
+  map/south-sea.json     South China Sea inset (coastal provinces + islands + nine-dash line)
+  map/provinces.json     dissolved province boundary rings for the main map
 """
 import json
 import os
 import warnings
+from collections import defaultdict
 
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+import shapely
+from pyproj import Transformer
 from shapely.geometry import mapping, shape
 from shapely.ops import unary_union
 
@@ -171,16 +177,118 @@ city_top = [
 # 3. GeoJSON: prefecture-level features matched to data cities
 # --------------------------------------------------------------------------
 print("Building map GeoJSON ...")
-SIMPLIFY = 0.006  # degrees, ~600m; fine for a national map
-ROUND_COORDS = 4
+# --- datum & projection -----------------------------------------------------
+# DataV GeoAtlas boundaries are GCJ-02; convert to WGS84, then project with the
+# China-standard Albers equal-area conic (central meridian 105E, parallels 25N/47N).
+ALBERS_CRS = (
+    "+proj=aea +lat_0=0 +lon_0=105 +lat_1=25 +lat_2=47 "
+    "+x_0=0 +y_0=0 +datum=WGS84 +units=m +no_defs"
+)
+_fwd = Transformer.from_crs("EPSG:4326", ALBERS_CRS, always_xy=True)
+_inv = Transformer.from_crs(ALBERS_CRS, "EPSG:4326", always_xy=True)
+
+SIMPLIFY_M = 800.0   # metres, ~0.007 deg; fine for a national map
+ROUND_M = 10         # metres
+NO_DATA_SEA = {"南海诸岛", "三沙市"}
+SEA_PROVS = {"海南", "台湾省", "广东", "广西", "香港特别行政区", "澳门特别行政区"}
+
+_GCJ_A = 6378245.0
+_GCJ_EE = 0.00669342162296594323
 
 
-def round_coords(obj):
+def _gcj_tlat(x, y):
+    ret = -100.0 + 2.0 * x + 3.0 * y + 0.2 * y * y + 0.1 * x * y + 0.2 * np.sqrt(np.abs(x))
+    ret += (20.0 * np.sin(6.0 * x * np.pi) + 20.0 * np.sin(2.0 * x * np.pi)) * 2.0 / 3.0
+    ret += (20.0 * np.sin(y * np.pi) + 40.0 * np.sin(y / 3.0 * np.pi)) * 2.0 / 3.0
+    ret += (160.0 * np.sin(y / 12.0 * np.pi) + 320.0 * np.sin(y * np.pi / 30.0)) * 2.0 / 3.0
+    return ret
+
+
+def _gcj_tlng(x, y):
+    ret = 300.0 + x + 2.0 * y + 0.1 * x * x + 0.1 * x * y + 0.1 * np.sqrt(np.abs(x))
+    ret += (20.0 * np.sin(6.0 * x * np.pi) + 20.0 * np.sin(2.0 * x * np.pi)) * 2.0 / 3.0
+    ret += (20.0 * np.sin(x * np.pi) + 40.0 * np.sin(x / 3.0 * np.pi)) * 2.0 / 3.0
+    ret += (150.0 * np.sin(x / 12.0 * np.pi) + 300.0 * np.sin(x / 30.0 * np.pi)) * 2.0 / 3.0
+    return ret
+
+
+def _wgs84_to_gcj02(lng, lat):
+    dlat = _gcj_tlat(lng - 105.0, lat - 35.0)
+    dlng = _gcj_tlng(lng - 105.0, lat - 35.0)
+    radlat = lat / 180.0 * np.pi
+    magic = np.sin(radlat)
+    magic = 1 - _GCJ_EE * magic * magic
+    sqrtmagic = np.sqrt(magic)
+    dlat = (dlat * 180.0) / ((_GCJ_A * (1 - _GCJ_EE)) / (magic * sqrtmagic) * np.pi)
+    dlng = (dlng * 180.0) / (_GCJ_A / sqrtmagic * np.cos(radlat) * np.pi)
+    return lng + dlng, lat + dlat
+
+
+def gcj02_to_wgs84_coords(arr):
+    """Vectorised iterative inverse of GCJ-02 -> WGS84. arr: Nx2 [lng, lat]."""
+    lng0 = arr[:, 0].astype(float)
+    lat0 = arr[:, 1].astype(float)
+    lng_out = lng0.copy()
+    lat_out = lat0.copy()
+    for _ in range(6):
+        glng, glat = _wgs84_to_gcj02(lng_out, lat_out)
+        lng_out += lng0 - glng
+        lat_out += lat0 - glat
+    return np.column_stack([lng_out, lat_out])
+
+
+def _to_albers(arr):
+    x, y = _fwd.transform(arr[:, 0], arr[:, 1])
+    return np.column_stack([x, y])
+
+
+def _round_m(arr):
+    return np.column_stack(
+        [np.round(arr[:, 0] / ROUND_M) * ROUND_M, np.round(arr[:, 1] / ROUND_M) * ROUND_M]
+    )
+
+
+def clean_geom(g):
+    if g is None or g.is_empty:
+        return g
+    if not g.is_valid:
+        g = g.buffer(0)
+    return g
+
+
+def project_geom(g):
+    """GCJ-02 lon/lat shapely geometry -> Albers (WGS84) projected geometry."""
+    g = clean_geom(g)
+    g = shapely.transform(g, gcj02_to_wgs84_coords)
+    g = shapely.transform(g, _to_albers)
+    return clean_geom(g)
+
+
+def simplify_projected(g):
+    try:
+        gs = g.simplify(SIMPLIFY_M, preserve_topology=True)
+    except Exception:
+        gs = g
+    return gs if gs is not None and not gs.is_empty else g
+
+
+def int_coords(obj):
     if isinstance(obj, (list, tuple)):
-        if len(obj) == 2 and all(isinstance(x, (int, float)) for x in obj):
-            return [round(float(obj[0]), ROUND_COORDS), round(float(obj[1]), ROUND_COORDS)]
-        return [round_coords(x) for x in obj]
+        if len(obj) == 2 and all(isinstance(x, (int, float, np.floating, np.integer)) for x in obj):
+            return [int(round(float(obj[0]))), int(round(float(obj[1])))]
+        return [int_coords(x) for x in obj]
     return obj
+
+
+def ring_to_int_list(coords):
+    out = []
+    last = None
+    for x, y in coords:
+        pt = [int(round(float(x) / ROUND_M) * ROUND_M), int(round(float(y) / ROUND_M) * ROUND_M)]
+        if pt != last:
+            out.append(pt)
+            last = pt
+    return out
 
 
 def geom_from_feature(f):
@@ -360,36 +468,23 @@ for f in nat_full["features"]:
         if not g.is_empty:
             add_feature("南海诸岛", g, ad, "南海诸岛", False)
 
-# Build output GeoJSON (simplify + round), compute centroid from original geometry (largest polygon)
-def simplify_geom(g):
-    g = g.buffer(0)
-    try:
-        g = g.simplify(SIMPLIFY, preserve_topology=True)
-    except Exception:
-        pass
-    if g.is_empty:
-        return g
-    return g
-
-
-def main_centroid(g):
+# Build output GeoJSON in projected coordinates (WGS84 / Albers), simplify + round
+def main_centroid_proj(g):
     if g.geom_type == "MultiPolygon":
-        parts = list(g.geoms)
-        g = max(parts, key=lambda p: p.area)
+        g = max(g.geoms, key=lambda p: p.area)
     c = g.centroid
     return float(c.x), float(c.y)
 
 
 city_meta = {}
 out_features = []
+geom_by_name = {}
 for ft in features:
-    g = ft["geom"]
-    try:
-        lon, lat = main_centroid(g)
-    except Exception:
-        lon, lat = 0.0, 0.0
-    gs = simplify_geom(g)
-    gj = round_coords(mapping(gs))
+    g_proj = project_geom(ft["geom"])
+    gs = simplify_projected(g_proj)
+    gj = int_coords(mapping(shapely.transform(gs, _round_m)))
+    cx, cy = main_centroid_proj(gs)
+    lon, lat = _inv.transform(cx, cy)
     props = {
         "name": ft["name"],
         "adcode": ft["adcode"],
@@ -398,19 +493,66 @@ for ft in features:
     }
     if ft["has_data"]:
         props["zone"] = ft["zone"]
-        city_meta[ft["name"]] = {"lon": round(lon, 4), "lat": round(lat, 4)}
+        city_meta[ft["name"]] = {
+            "x": int(round(cx)),
+            "y": int(round(cy)),
+            "lon": round(float(lon), 4),
+            "lat": round(float(lat), 4),
+        }
     out_features.append({"type": "Feature", "properties": props, "geometry": gj})
+    geom_by_name[ft["name"]] = gs
+
+# Main map excludes the far-south units; they go into the South China Sea inset.
+main_features = [f for f in out_features if f["properties"]["name"] not in NO_DATA_SEA]
+sea_features = [
+    f for f in out_features
+    if f["properties"]["name"] in NO_DATA_SEA or f["properties"]["prov"] in SEA_PROVS
+]
+
+# Province boundary rings = dissolve city polygons by province (for province-border overlay)
+prov_geoms = defaultdict(list)
+for f in main_features:
+    prov_geoms[f["properties"]["prov"]].append(geom_by_name[f["properties"]["name"]])
+MIN_RING_AREA = 3e6  # m^2 (~3 km^2), skip tiny islands
+prov_rings = []
+for prov, gs_list in prov_geoms.items():
+    u = clean_geom(unary_union(gs_list))
+    if u is None or u.is_empty:
+        continue
+    parts = list(u.geoms) if u.geom_type == "MultiPolygon" else [u]
+    for part in parts:
+        if part.is_empty or part.area < MIN_RING_AREA:
+            continue
+        ring = ring_to_int_list(part.exterior.coords)
+        if len(ring) >= 3:
+            prov_rings.append(ring)
 
 # Ensure unique names
 names = [f["properties"]["name"] for f in out_features]
 assert len(names) == len(set(names)), "duplicate feature names"
 
-geo_out = {"type": "FeatureCollection", "features": out_features}
-geo_path = os.path.join(OUT, "map", "china-cities.json")
-with open(geo_path, "w", encoding="utf-8") as fh:
-    json.dump(geo_out, fh, ensure_ascii=False, separators=(",", ":"))
-print(f"  map features={len(out_features)} (data={sum(f['properties']['hasData'] for f in out_features)}), "
-      f"size={os.path.getsize(geo_path)/1024:.0f} KB")
+main_out = {"type": "FeatureCollection", "features": main_features}
+sea_out = {"type": "FeatureCollection", "features": sea_features}
+prov_out = {"rings": prov_rings}
+
+map_dir = os.path.join(OUT, "map")
+main_path = os.path.join(map_dir, "china-cities.json")
+sea_path = os.path.join(map_dir, "south-sea.json")
+prov_path = os.path.join(map_dir, "provinces.json")
+with open(main_path, "w", encoding="utf-8") as fh:
+    json.dump(main_out, fh, ensure_ascii=False, separators=(",", ":"))
+with open(sea_path, "w", encoding="utf-8") as fh:
+    json.dump(sea_out, fh, ensure_ascii=False, separators=(",", ":"))
+with open(prov_path, "w", encoding="utf-8") as fh:
+    json.dump(prov_out, fh, separators=(",", ":"))
+
+sea_union = unary_union([geom_by_name[f["properties"]["name"]] for f in sea_features])
+sb = sea_union.bounds
+south_sea_aspect = (sb[2] - sb[0]) / (sb[3] - sb[1])
+print(f"  map main features={len(main_features)} (data={sum(f['properties']['hasData'] for f in main_features)}), "
+      f"size={os.path.getsize(main_path)/1024:.0f} KB")
+print(f"  map south-sea features={len(sea_features)}, size={os.path.getsize(sea_path)/1024:.0f} KB, aspect={south_sea_aspect:.3f}")
+print(f"  map province rings={len(prov_rings)}, size={os.path.getsize(prov_path)/1024:.0f} KB")
 
 # --------------------------------------------------------------------------
 # 4. meta.json
@@ -426,6 +568,8 @@ for _, r in city_master.iterrows():
             "zone": r["zone"],
             "lon": cm["lon"],
             "lat": cm["lat"],
+            "x": cm["x"],
+            "y": cm["y"],
         }
     )
 
@@ -438,6 +582,11 @@ meta = {
         {"code": int(r["hylb"]), "name": r["hyly_name"], "ind": int(r["ind"])} for _, r in inds4.iterrows()
     ],
     "zones": ["环渤海", "长三角", "珠三角", "中西部"],
+    "map": {
+        "projection": "Albers equal-area conic on WGS84 (lon_0=105E, lat_1=25N, lat_2=47N)",
+        "datum": "WGS84",
+        "southSeaAspect": round(float(south_sea_aspect), 4),
+    },
     "notes": {
         "period": "1998–2012",
         "cityCount": nc,

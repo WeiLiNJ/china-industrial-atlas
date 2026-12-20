@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import EChart, { echarts } from './EChart';
-import type { City, Grid, MapGeo, Meta, Metric } from '../lib/types';
+import type { City, Grid, MapBundle, Meta, Metric } from '../lib/types';
 import {
   PALETTE,
   centroidPath,
@@ -12,11 +12,12 @@ import {
 import { fmtChange, fmtLq, fmtNum, fmtShare } from '../lib/format';
 
 const MAP_NAME = 'china-cities';
+const SEA_NAME = 'south-sea';
 let mapRegisteredFor: unknown = null;
 
 type Props = {
   meta: Meta;
-  mapGeo: MapGeo | null;
+  mapGeo: MapBundle | null;
   shareGrid: Grid | null;
   metric: Metric;
   scale: Scale;
@@ -57,11 +58,41 @@ export default function MapView({
   notes,
   loading,
 }: Props) {
-  // Register synchronously before child effects run (ECharts needs the map at init).
+  // Register synchronously before child effects run (ECharts needs the maps at init).
   if (mapGeo && mapRegisteredFor !== mapGeo) {
-    echarts.registerMap(MAP_NAME, mapGeo as any);
+    echarts.registerMap(MAP_NAME, mapGeo.main as any);
+    echarts.registerMap(SEA_NAME, mapGeo.southSea as any);
     mapRegisteredFor = mapGeo;
   }
+
+  /* ---------------- stage size (for positioning the South China Sea inset) ---------------- */
+  const stageRef = useRef<HTMLDivElement>(null);
+  const [stage, setStage] = useState({ w: 1000, h: 670 });
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const update = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0) {
+        setStage((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+      }
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const southSeaAspect = meta.map?.southSeaAspect ?? 0.785;
+  const inset = useMemo(() => {
+    const pad = stage.w < 640 ? 8 : 14;
+    const h = Math.max(84, Math.min(stage.h * 0.36, 236));
+    const w = h * southSeaAspect;
+    const cx = stage.w - pad - w / 2;
+    const cy = stage.h - pad - h / 2;
+    return { pad, w, h, cx, cy, size: Math.max(w, h) };
+  }, [stage.w, stage.h, southSeaAspect]);
 
   const cityIdxByName = useMemo(() => {
     const m = new Map<string, number>();
@@ -85,7 +116,7 @@ export default function MapView({
 
   const option = useMemo(() => {
     if (!mapGeo || !values) return {};
-    const features = (mapGeo as any).features as any[];
+    const features = mapGeo.main.features as any[];
     const regions = features.map((f) => {
       const p = f.properties;
       const idx = cityIdxByName.get(p.name);
@@ -113,10 +144,25 @@ export default function MapView({
 
     const series: any[] = [];
 
-    // centroid trajectory
+    // --- province boundaries (dissolved from city polygons, projected coords) ---
+    if (mapGeo.provinces?.rings?.length) {
+      series.push({
+        name: '省界',
+        type: 'lines',
+        coordinateSystem: 'geo',
+        geoIndex: 0,
+        silent: true,
+        zlevel: 1,
+        polyline: true,
+        lineStyle: { color: '#5f5648', width: 1.05, opacity: 0.78 },
+        data: mapGeo.provinces.rings.map((ring) => ({ coords: ring })),
+      });
+    }
+
+    // --- centroid trajectory ---
     if (showCentroid && centroid.some((c) => c !== null)) {
       const pts = centroid
-        .map((c, i) => (c ? { lon: c.lon, lat: c.lat, year: meta.years[i], yi: i } : null))
+        .map((c, i) => (c ? { x: c.x, y: c.y, year: meta.years[i], yi: i } : null))
         .filter((x): x is NonNullable<typeof x> => x !== null);
       if (pts.length > 0) {
         series.push({
@@ -128,15 +174,14 @@ export default function MapView({
           silent: true,
           zlevel: 2,
           lineStyle: { color: '#2b2620', width: 1.7, opacity: 0.9 },
-          data: [{ coords: pts.map((p) => [p.lon, p.lat]) }],
+          data: [{ coords: pts.map((p) => [p.x, p.y]) }],
         });
         const curC = centroid[yearIdx];
         const firstPt = pts[0];
         const farEnough =
           !!curC &&
           !!firstPt &&
-          Math.abs(firstPt.lon - curC.lon) + Math.abs(firstPt.lat - curC.lat) > 0.8 &&
-          (firstPt.lon !== curC.lon || firstPt.lat !== curC.lat);
+          Math.abs(firstPt.x - curC.x) + Math.abs(firstPt.y - curC.y) > 80000;
         series.push({
           name: '重心轨迹',
           type: 'scatter',
@@ -147,7 +192,7 @@ export default function MapView({
           symbolSize: 5,
           itemStyle: { color: '#2b2620', borderColor: PALETTE.card, borderWidth: 1 },
           data: pts.map((p, k) => ({
-            value: [p.lon, p.lat],
+            value: [p.x, p.y],
             label:
               k === 0 && farEnough
                 ? {
@@ -177,7 +222,7 @@ export default function MapView({
           itemStyle: { color: PALETTE.ink, borderColor: PALETTE.card, borderWidth: 1 },
           data: [
             {
-              value: [cur.lon, cur.lat],
+              value: [cur.x, cur.y],
               label: {
                 show: true,
                 formatter: `${year} 重心`,
@@ -195,7 +240,7 @@ export default function MapView({
       }
     }
 
-    // schematic flows
+    // --- schematic flows ---
     if (metric === 'change' && showFlows && flowData.flows.length > 0) {
       const maxM = flowData.maxMass || 1;
       series.push({
@@ -214,8 +259,8 @@ export default function MapView({
           const rel = f.mass / maxM;
           return {
             coords: [
-              [a.lon, a.lat],
-              [b.lon, b.lat],
+              [a.x, a.y],
+              [b.x, b.y],
             ],
             lineStyle: {
               color: '#3a332b',
@@ -251,7 +296,7 @@ export default function MapView({
         const isNoDataRegion = feat.properties.hasData === false;
         return `<div class="tt"><div class="tt-title">${nm}</div>
           <div class="tt-note">${
-            isNoDataRegion && ['台湾省', '香港特别行政区', '澳门特别行政区', '南海诸岛'].includes(nm)
+            isNoDataRegion && ['台湾省', '香港特别行政区', '澳门特别行政区'].includes(nm)
               ? '未纳入样本范围'
               : '无数据（该单元不在 336 个样本城市中）'
           }</div></div>`;
@@ -277,23 +322,49 @@ export default function MapView({
 
     return {
       animation: false,
-      geo: {
-        map: MAP_NAME,
-        roam: true,
-        aspectScale: 1.12,
-        zoom: 1.08,
-        center: [104.4, 30.6],
-        scaleLimit: { min: 0.85, max: 20 },
-        itemStyle: {
-          areaColor: PALETTE.noData,
-          borderColor: PALETTE.card,
-          borderWidth: 0.55,
+      geo: [
+        {
+          map: MAP_NAME,
+          roam: true,
+          aspectScale: 1,
+          zoom: 1.0,
+          scaleLimit: { min: 0.85, max: 24 },
+          itemStyle: {
+            areaColor: PALETTE.noData,
+            borderColor: PALETTE.card,
+            borderWidth: 0.55,
+          },
+          regions,
+          emphasis: { label: { show: false } },
+          select: { disabled: true },
+          tooltip: { show: true, formatter: tooltipFormatter },
         },
-        regions,
-        emphasis: { label: { show: false } },
-        select: { disabled: true },
-        tooltip: { show: true, formatter: tooltipFormatter },
-      },
+        {
+          map: SEA_NAME,
+          roam: false,
+          silent: true,
+          aspectScale: 1,
+          layoutCenter: [inset.cx, inset.cy],
+          layoutSize: inset.size,
+          itemStyle: {
+            areaColor: '#ebe5d8',
+            borderColor: '#fbf8f1',
+            borderWidth: 0.4,
+          },
+          regions: [
+            {
+              name: '南海诸岛',
+              itemStyle: { areaColor: '#3a332b', borderColor: '#3a332b', borderWidth: 1.2 },
+            },
+            {
+              name: '三沙市',
+              itemStyle: { areaColor: '#6f665a', borderColor: '#6f665a', borderWidth: 0.5 },
+            },
+          ],
+          emphasis: { disabled: true },
+          select: { disabled: true },
+        },
+      ],
       tooltip: {
         trigger: 'item',
         confine: true,
@@ -325,7 +396,9 @@ export default function MapView({
     shareGrid,
     rankOf,
     meta.cities,
+    meta.years,
     cityIdxByName,
+    inset,
   ]);
 
   const events = useMemo(
@@ -371,7 +444,7 @@ export default function MapView({
         </div>
       </div>
 
-      <div className="map-stage">
+      <div className="map-stage" ref={stageRef}>
         <div className="map-year-badge" aria-hidden="true">
           <div className="map-year-value">{year}</div>
           <div className="map-year-label">
@@ -394,6 +467,21 @@ export default function MapView({
 
         {mapGeo && values ? (
           <EChart option={option} height="100%" className="map-chart" onEvents={events} ariaLabel={figureTitle} />
+        ) : null}
+
+        {mapGeo ? (
+          <div
+            className="south-sea-frame"
+            aria-hidden="true"
+            style={{
+              width: inset.w,
+              height: inset.h,
+              right: inset.pad,
+              bottom: inset.pad,
+            }}
+          >
+            <span>南海诸岛</span>
+          </div>
         ) : null}
 
         <div className="map-hint">滚轮缩放 · 拖拽平移 · 点击城市查看档案</div>

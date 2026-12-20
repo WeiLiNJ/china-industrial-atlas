@@ -8,7 +8,7 @@ import ProvinceShift from './components/ProvinceShift';
 import Agglomeration from './components/Agglomeration';
 import CitySection, { type CompareItem } from './components/CitySection';
 import { loadCityTop, loadInd2, loadInd4, loadMap, loadMeta, loadTotal } from './lib/data';
-import type { CityTop, Grid, Level, MapGeo, Meta, Metric } from './lib/types';
+import type { CityTop, Grid, Level, MapBundle, Meta, Metric } from './lib/types';
 import {
   buildChangeScale,
   buildLqScale,
@@ -38,7 +38,7 @@ function SectionHead({ no, kicker, title, desc }: SectionHeadProps) {
 
 export default function App() {
   const [meta, setMeta] = useState<Meta | null>(null);
-  const [mapGeo, setMapGeo] = useState<MapGeo | null>(null);
+  const [mapGeo, setMapGeo] = useState<MapBundle | null>(null);
   const [totalGrid, setTotalGrid] = useState<Grid | null>(null);
   const [ind2All, setInd2All] = useState<Record<string, Grid> | null>(null);
   const [ind4Grid, setInd4Grid] = useState<{ code: number; grid: Grid } | null>(null);
@@ -394,7 +394,7 @@ export default function App() {
             no="01"
             kicker="SPATIAL OVERVIEW · 空间格局"
             title="谁在中国制造"
-            desc="地图以地级市为单元展示所选指标。份额模式下颜色越深表示占全国比重越高；区位商大于 1 表示该城市在此行业相对全国更为专业化；份额变化模式下，红色表示份额上升、蓝色表示份额下降。拖动年份滑块或按播放键，观察格局演变。"
+            desc="地图以地级市为单元展示所选指标（WGS84 基准，Albers 等面积圆锥投影）；深色细线为省级界线，右下角附图为南海诸岛及九段线。份额模式下颜色越深表示占全国比重越高；区位商大于 1 表示该城市在此行业相对全国更为专业化；份额变化模式下，红色表示份额上升、蓝色表示份额下降。拖动年份滑块或按播放键，观察格局演变。"
           />
           <div className="hero-grid">
             <MapView
@@ -589,6 +589,7 @@ export default function App() {
                 <li>四位数行业 2230 在原表中缺少中文名称（#N/A / 空值），依分类代码补为「纸制品业」。</li>
                 <li>部分四位数行业在个别年份全国产值为 0（原数据未报告，如 2008 年多个冶金与装备行业），对应年份记为无数据，不按 0 处理。</li>
                 <li>行政区划采用数据自身口径（含巢湖市、莱芜市等历史地级单元）；地图边界基于阿里云 DataV 当前地级边界，对上述两个历史单元进行了合并重建。</li>
+                <li>地图边界原始坐标为 GCJ-02，处理时已转换为 WGS84 基准并投影为 Albers 等面积圆锥投影（中央经线 105°E，标准纬线 25°N / 47°N）；省级界线由地级市边界按省融合得到，右下角附图展示南海诸岛及九段线。</li>
                 <li>产值原始单位未在数据中注明；网站仅使用份额与相对指标。数据为当年价，未做价格平减。</li>
               </ul>
             </div>
@@ -596,7 +597,8 @@ export default function App() {
               <h4>技术与地图声明</h4>
               <p>
                 前端采用 Vite + React + Apache ECharts，纯静态资源部署；数据处理脚本见
-                <code>scripts/prepare_data.py</code>。地图边界由阿里云 DataV GeoAtlas 提供，仅供可视化参考，不作为权威行政区划依据。
+                <code>scripts/prepare_data.py</code>。地图边界由阿里云 DataV GeoAtlas 提供（经 WGS84 转换与 Albers 投影），
+                省级界线由地级市边界融合生成，右下角附图展示南海诸岛及九段线；地图仅供可视化参考，不作为权威行政区划依据。
               </p>
             </div>
           </div>

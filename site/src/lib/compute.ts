@@ -216,7 +216,13 @@ export function rankValues(values: (number | null)[]): { list: Ranked[]; rankOf:
 /* ------------------------------------------------------------------ */
 /* Centroid trajectory                                                 */
 /* ------------------------------------------------------------------ */
-export type Centroid = { lon: number; lat: number; total: number };
+export type Centroid = {
+  x: number;
+  y: number;
+  lon: number;
+  lat: number;
+  total: number;
+};
 
 export function centroidPath(shareGrid: Grid, cities: City[]): (Centroid | null)[] {
   return shareGrid.map((row) => {
@@ -224,15 +230,19 @@ export function centroidPath(shareGrid: Grid, cities: City[]): (Centroid | null)
     let sw = 0;
     let sx = 0;
     let sy = 0;
+    let slon = 0;
+    let slat = 0;
     for (let i = 0; i < cities.length; i++) {
       const w = row[i];
       if (w === null || !Number.isFinite(w) || w <= 0) continue;
       sw += w;
-      sx += w * cities[i].lon;
-      sy += w * cities[i].lat;
+      sx += w * cities[i].x;
+      sy += w * cities[i].y;
+      slon += w * cities[i].lon;
+      slat += w * cities[i].lat;
     }
     if (sw <= 0) return null;
-    return { lon: sx / sw, lat: sy / sw, total: sw };
+    return { x: sx / sw, y: sy / sw, lon: slon / sw, lat: slat / sw, total: sw };
   });
 }
 

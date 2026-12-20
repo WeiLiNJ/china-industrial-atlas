@@ -1,4 +1,4 @@
-import type { CityTop, Grid, MapGeo, Meta } from './types';
+import type { CityTop, Grid, MapBundle, Meta } from './types';
 
 const DATA_BASE = './data/';
 
@@ -14,7 +14,14 @@ export const loadInd2 = () =>
   getJSON<{ shares: Record<string, Grid> }>('ind2.json').then((d) => d.shares);
 export const loadCityTop = () =>
   getJSON<{ top: CityTop }>('city_top.json').then((d) => d.top);
-export const loadMap = () => getJSON<MapGeo>('map/china-cities.json');
+export const loadMap = async (): Promise<MapBundle> => {
+  const [main, southSea, provinces] = await Promise.all([
+    getJSON<MapBundle['main']>('map/china-cities.json'),
+    getJSON<MapBundle['southSea']>('map/south-sea.json'),
+    getJSON<MapBundle['provinces']>('map/provinces.json'),
+  ]);
+  return { main, southSea, provinces };
+};
 
 const ind4Cache = new Map<number, Grid>();
 const ind4Pending = new Map<number, Promise<Grid>>();

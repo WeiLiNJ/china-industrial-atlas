@@ -3,8 +3,12 @@ export type City = {
   name: string;
   prov: string;
   zone: string;
+  /** WGS84 longitude / latitude (degrees) — used for display and distance */
   lon: number;
   lat: number;
+  /** Albers equal-area (WGS84) projected coordinates in metres — used on the map */
+  x: number;
+  y: number;
 };
 
 export type Ind2 = { code: number; name: string };
@@ -17,6 +21,11 @@ export type Meta = {
   inds2: Ind2[];
   inds4: Ind4[];
   zones: string[];
+  map?: {
+    projection: string;
+    datum: string;
+    southSeaAspect: number;
+  };
   notes: Record<string, unknown>;
 };
 
@@ -49,4 +58,14 @@ export type MapFeature = {
 export type MapGeo = {
   type: 'FeatureCollection';
   features: MapFeature[];
+};
+
+export type ProvinceLines = {
+  rings: number[][][];
+};
+
+export type MapBundle = {
+  main: MapGeo;
+  southSea: MapGeo;
+  provinces: ProvinceLines;
 };
